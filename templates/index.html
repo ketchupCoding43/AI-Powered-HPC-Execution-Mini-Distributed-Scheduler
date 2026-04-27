@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI-Powered HPC Scheduler (PoC)</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <h1>AI-Powered HPC Execution & Mini Distributed Scheduler</h1>
+        <p class="subtle">Submit Python jobs, predict CPU/GPU, schedule to simulated nodes, execute, and benchmark.</p>
+      </header>
+
+      <!-- 🧾 Job Submission -->
+      <section class="card">
+        <h2>🧾 Job Submission</h2>
+        <div class="demo-row">
+          <div class="subtle">Demo examples:</div>
+          <div class="demo-buttons">
+            <a class="chip" href="/?demo=cpu_loop">CPU loop</a>
+            <a class="chip" href="/?demo=gpu_matrix">GPU matrix</a>
+            <a class="chip" href="/?demo=small_edge">Edge case</a>
+          </div>
+        </div>
+
+        <form method="post" action="/submit">
+          <div class="row">
+            <div class="field">
+              <label class="label" for="name">Job name</label>
+              <input id="name" name="name" class="input" type="text" value="{{ name or '' }}" placeholder="e.g., Matrix Multiplication Test" />
+            </div>
+            <div class="field field-right">
+              <label class="checkbox">
+                <input type="checkbox" name="compare" value="1" checked />
+                Compare CPU vs GPU (if available)
+              </label>
+              <label class="checkbox">
+                <input type="checkbox" name="force_gpu" value="1" />
+                Force GPU attempt
+              </label>
+            </div>
+          </div>
+
+          <label class="label" for="code">Python code</label>
+          <textarea id="code" name="code" spellcheck="false" placeholder="Paste Python code here...">{{ code or "" }}</textarea>
+
+          <div class="actions">
+            <button type="submit">▶ Submit Job</button>
+            <button type="submit" formaction="/clear" formmethod="post" class="btn-secondary">Clear Jobs</button>
+          </div>
+
+          <p class="subtle">
+            Safety: this is a demo environment that executes code via subprocess. Do not paste untrusted code.
+          </p>
+        </form>
+      </section>
+
+      <!-- 🧩 Cluster Nodes -->
+      <section class="card">
+        <h2>🧩 Simulated Nodes</h2>
+        <div class="node-row">
+          {% for n in nodes %}
+            <div class="node">
+              <div class="node-title">{{ n.node_id }}</div>
+              <div class="subtle">{{ n.type }} · {{ n.status }}</div>
+              {% if n.running_job_id %}
+                <div class="subtle">Running: {{ n.running_job_id }}</div>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- 📋 Job Queue -->
+      <section class="card">
+        <h2>📋 Job Queue</h2>
+        {% if jobs and jobs|length > 0 %}
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Job</th>
+                  <th>Status</th>
+                  <th>Prediction</th>
+                  <th>Node</th>
+                  <th>Fair speedup</th>
+                  <th>E2E speedup</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for j in jobs %}
+                  <tr class="{% if selected_job and selected_job.job_id == j.job_id %}active{% endif %}">
+                    <td>
+                      <a class="link" href="/?job_id={{ j.job_id }}">{{ j.name }}</a>
+                      <div class="subtle">{{ j.job_id }}</div>
+                    </td>
+                    <td><span class="pill">{{ j.status }}</span></td>
+                    <td>
+                      {% if j.prediction %}
+                        <span class="pill">{{ j.prediction.device }}</span>
+                        <div class="subtle">{{ j.prediction.reason }}</div>
+                      {% else %}
+                        —
+                      {% endif %}
+                    </td>
+                    <td>{{ j.assigned_node or "—" }}</td>
+                    <td>{{ (j.benchmark.speedup_fair ~ "x") if j.benchmark and j.benchmark.speedup_fair is not none else "—" }}</td>
+                    <td>{{ (j.benchmark.speedup_end_to_end ~ "x") if j.benchmark and j.benchmark.speedup_end_to_end is not none else "—" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="subtle">No jobs submitted yet.</p>
+        {% endif %}
+      </section>
+
+      {% if selected_job %}
+        <!-- 🔎 Job Details -->
+        <section class="card">
+          <h2>🔎 Job Details</h2>
+          <div class="grid">
+            <div class="full"><span class="label">Job:</span> {{ selected_job.name }} (<code>{{ selected_job.job_id }}</code>)</div>
+            <div><span class="label">Status:</span> <span class="pill">{{ selected_job.status }}</span></div>
+            <div><span class="label">Assigned node:</span> {{ selected_job.assigned_node or "—" }}</div>
+            <div><span class="label">Scheduled device:</span> <span class="pill">{{ selected_job.scheduled_device or "—" }}</span></div>
+            <div class="full"><span class="label">Scheduling note:</span> {{ selected_job.scheduling_note or "—" }}</div>
+            <div class="full"><span class="label">Error:</span> {{ selected_job.error or "—" }}</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>🤖 Prediction</h2>
+          {% if selected_job.prediction %}
+            <div class="grid">
+              <div><span class="label">Predicted device:</span> <span class="pill">{{ selected_job.prediction.device }}</span></div>
+              <div><span class="label">Confidence:</span> {{ selected_job.prediction.confidence if selected_job.prediction.confidence is not none else "N/A" }}</div>
+              <div class="full"><span class="label">Reason:</span> {{ selected_job.prediction.reason }}</div>
+              <div class="full subtle"><span class="label">Model:</span> {{ selected_job.prediction.model }}</div>
+            </div>
+          {% else %}
+            <p class="subtle">No prediction available.</p>
+          {% endif %}
+        </section>
+
+        <section class="card">
+          <h2>🧠 Feature Analysis</h2>
+          {% if selected_job.features %}
+            <div class="grid">
+              <div><span class="label">Loops:</span> {{ selected_job.features.loop_count }}</div>
+              <div><span class="label">Matrix ops:</span> {{ selected_job.features.matrix_ops }}</div>
+              <div><span class="label">Array ops:</span> {{ selected_job.features.array_ops }}</div>
+              <div><span class="label">Large constants:</span> {{ selected_job.features.large_constants }}</div>
+              <div><span class="label">Uses NumPy:</span> {{ "Yes" if selected_job.features.uses_numpy else "No" }}</div>
+              <div><span class="label">Uses CuPy:</span> {{ "Yes" if selected_job.features.uses_cupy else "No" }}</div>
+              <div><span class="label">CUDA hint:</span> {{ "Yes" if selected_job.features.uses_cuda_hint else "No" }}</div>
+              <div><span class="label">Intensity:</span> <span class="pill">{{ selected_job.features.estimated_intensity }}</span></div>
+            </div>
+          {% else %}
+            <p class="subtle">No features available.</p>
+          {% endif %}
+        </section>
+
+        <section class="card">
+          <h2>⚡ Benchmark Summary</h2>
+          {% if selected_job.benchmark %}
+            <div class="grid">
+              <div><span class="label">Winner (fair):</span> <span class="pill">{{ selected_job.benchmark.winner_fair }}</span></div>
+              <div><span class="label">Speedup (fair):</span> {{ selected_job.benchmark.speedup_fair if selected_job.benchmark.speedup_fair is not none else "N/A" }}x</div>
+              <div><span class="label">Winner (end-to-end):</span> <span class="pill">{{ selected_job.benchmark.winner_end_to_end }}</span></div>
+              <div><span class="label">Speedup (end-to-end):</span> {{ selected_job.benchmark.speedup_end_to_end if selected_job.benchmark.speedup_end_to_end is not none else "N/A" }}x</div>
+              <div class="full"><span class="label">Insight:</span> {{ selected_job.benchmark.insight }}</div>
+            </div>
+            <div class="graphs" style="margin-top:12px;">
+              <div>
+                <div class="label">Fair compute</div>
+                {% if selected_job.graph_fair_base64 %}
+                  <img class="graph" src="data:image/png;base64,{{ selected_job.graph_fair_base64 }}" alt="Fair compute chart" />
+                {% else %}
+                  <p class="subtle">Chart unavailable.</p>
+                {% endif %}
+              </div>
+              <div>
+                <div class="label">End-to-end</div>
+                {% if selected_job.graph_e2e_base64 %}
+                  <img class="graph" src="data:image/png;base64,{{ selected_job.graph_e2e_base64 }}" alt="End-to-end chart" />
+                {% else %}
+                  <p class="subtle">Chart unavailable.</p>
+                {% endif %}
+              </div>
+            </div>
+          {% else %}
+            <p class="subtle">No benchmark available.</p>
+          {% endif %}
+        </section>
+
+        <section class="card">
+          <h2>📜 Execution Output</h2>
+          <div class="split">
+            <div>
+              <div class="label">CPU</div>
+              {% if selected_job.execution_cpu %}
+                <div class="subtle">E2E: {{ selected_job.execution_cpu.end_to_end_s }}s · Fair: {{ selected_job.execution_cpu.fair_s }}s · Mode: {{ selected_job.execution_cpu.mode }}</div>
+                <div class="label">stdout</div>
+                <pre class="output">{{ selected_job.execution_cpu.stdout or "—" }}</pre>
+                <div class="label">stderr</div>
+                <pre class="output errorish">{{ selected_job.execution_cpu.stderr or "—" }}</pre>
+              {% else %}
+                <pre class="output">—</pre>
+              {% endif %}
+            </div>
+            <div>
+              <div class="label">GPU</div>
+              {% if selected_job.execution_gpu %}
+                <div class="subtle">E2E: {{ selected_job.execution_gpu.end_to_end_s }}s · Fair: {{ selected_job.execution_gpu.fair_s }}s · Mode: {{ selected_job.execution_gpu.mode }}</div>
+                <div class="label">stdout</div>
+                <pre class="output">{{ selected_job.execution_gpu.stdout or "—" }}</pre>
+                <div class="label">stderr</div>
+                <pre class="output errorish">{{ selected_job.execution_gpu.stderr or "—" }}</pre>
+              {% else %}
+                <pre class="output">GPU not run / not available.</pre>
+              {% endif %}
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>🪵 Logs (This Job)</h2>
+          <p class="subtle">Full log file: <code>logs/app.log</code></p>
+          <pre class="output">{{ (selected_job.logs | join("\n")) if selected_job.logs else "—" }}</pre>
+        </section>
+      {% endif %}
+    </main>
+  </body>
+</html>
